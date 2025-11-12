@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>英语发音教练 - English Pronunciation Coach</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🎯 英语发音教练</h1>
+            <p>AI驱动的智能英语发音评估与练习平台</p>
+        </div>
+        
+        <div class="content">
+            <!-- 模式选择 -->
+            <div class="mode-tabs">
+                <button class="mode-tab active" data-mode="read">🎧 示例朗读</button>
+                <button class="mode-tab" data-mode="shadow">🗣️ 跟读矫正</button>
+                <button class="mode-tab" data-mode="dialog">💬 对话练习</button>
+            </div>
+            
+            <!-- 情景选择 -->
+            <div class="scenario-section">
+                <h2>选择练习情景</h2>
+                <div class="scenario-grid" id="scenarioGrid">
+                    <!-- 情景卡片将通过JS动态加载 -->
+                </div>
+                
+                <!-- 自定义文本 / 上传TXT -->
+                <div class="custom-text">
+                    <h3>或使用自定义文本/上传TXT</h3>
+                    <textarea id="userText" rows="4" placeholder="在此粘贴或输入英文文本..."></textarea>
+                    <div class="custom-actions">
+                        <input type="file" id="textFile" accept=".txt">
+                        <button class="mode-tab" id="useTextBtn">使用上述文本</button>
+                        <button class="mode-tab" id="clearTextBtn">清空</button>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- 录音区域 -->
+            <div class="recording-section">
+                <div class="text-display" id="textDisplay">
+                    请选择一个情景开始练习
+                </div>
+                
+                <!-- 对话模式提示 -->
+                <div class="dialog-hint hidden" id="dialogHint" style="text-align: center; color: var(--text-light); margin-bottom: 16px; font-size: 0.95rem;">
+                    对话模式下，直接点击"开始录音"即可开始对话练习
+                </div>
+                
+                <!-- 示例朗读控制 -->
+                <div class="tts-controls" id="ttsControls">
+                    <div class="tts-row">
+                        <button class="record-btn" id="ttsPlayBtn" disabled>播放示例</button>
+                        <button class="record-btn" id="ttsStopBtn" disabled>停止</button>
+                        <button class="record-btn" id="edgePlayBtn" disabled>在线朗读</button>
+                        <button class="record-btn" id="piperPlayBtn" disabled>离线朗读</button>
+                    </div>
+                    <div class="tts-row">
+                        <label>声音:</label>
+                        <select id="voiceSelect" title="选择可用的英文语音"></select>
+                        <label>在线语音:</label>
+                        <select id="edgeVoiceSelect" title="选择在线高品质英文语音"></select>
+                    </div>
+                    <div class="tts-row">
+                        <label>语速:</label>
+                        <input type="range" id="rateRange" min="0.7" max="1.3" step="0.05" value="0.95">
+                        <label>音高:</label>
+                        <input type="range" id="pitchRange" min="0.8" max="1.3" step="0.05" value="1.0">
+                    </div>
+                    <div class="tts-row">
+                        <label><input type="checkbox" id="sentencePause" checked> 句子间自然停顿</label>
+                    </div>
+                    <div class="caption" id="ttsCaption"></div>
+                </div>
+                
+                <div class="level-selector">
+                    <label for="levelSelect">英语水平:</label>
+                    <select id="levelSelect">
+                        <option value="beginner">初级</option>
+                        <option value="intermediate">中级</option>
+                        <option value="advanced">高级</option>
+                    </select>
+                </div>
+                
+                <button class="record-btn" id="recordBtn" disabled>
+                    开始录音
+                </button>
+                
+                <div class="status" id="status">
+                    准备就绪
+                </div>
+                
+                <div class="loading" id="loading">
+                    <div class="spinner"></div>
+                    <p>AI正在评估您的发音...</p>
+                </div>
+                
+                <!-- 跟读/回放字幕 -->
+                <audio id="playbackAudio" class="hidden" controls></audio>
+                <div class="caption" id="asrCaption"></div>
+            </div>
+            
+            <!-- 评估结果显示（仅在非对话模式下显示） -->
+            <div class="result-section" id="resultSection">
+                <div class="score-display">
+                    <div class="score-circle" id="scoreCircle">
+                        <span>0</span>
+                    </div>
+                    <h3>综合评分</h3>
+                </div>
+                
+                <div class="metrics">
+                    <div class="metric-card">
+                        <div class="metric-value" id="wordAccuracy">0%</div>
+                        <div class="metric-label">单词准确率</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-value" id="charMatch">0%</div>
+                        <div class="metric-label">字符匹配率</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-value" id="confidence">0%</div>
+                        <div class="metric-label">识别置信度</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-value" id="duration">0s</div>
+                        <div class="metric-label">录音时长</div>
+                    </div>
+                </div>
+                
+                <div class="feedback-list" id="feedbackList">
+                    <!-- 反馈内容将通过JS动态生成 -->
+                </div>
+                
+                <div class="text-comparison hidden" id="textComparison">
+                    <!-- 文本对比将通过JS动态生成 -->
+                </div>
+            </div>
+            
+            <!-- 聊天界面（仅在对话模式下显示） -->
+            <div class="chat-container hidden" id="chatContainer">
+                <div class="chat-messages" id="chatMessages">
+                    <!-- 聊天消息将通过JS动态添加 -->
+                </div>
+                <div class="chat-input-area">
+                    <div class="caption" id="chatCaption"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+</body>
+</html>

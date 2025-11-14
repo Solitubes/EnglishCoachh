@@ -33,6 +33,12 @@ class EnglishCoach {
                     row.style.display = 'flex';
                     row.style.visibility = 'visible';
                 });
+                // 确保所有按钮可见
+                const buttons = ttsControls.querySelectorAll('button');
+                buttons.forEach(btn => {
+                    btn.style.display = 'inline-block';
+                    btn.style.visibility = 'visible';
+                });
             }
         }
     }
@@ -249,6 +255,12 @@ class EnglishCoach {
 					row.style.display = 'flex';
 					row.style.visibility = 'visible';
 				});
+				// 确保所有按钮可见（即使可能被禁用）
+				const buttons = ttsControls.querySelectorAll('button');
+				buttons.forEach(btn => {
+					btn.style.display = 'inline-block';
+					btn.style.visibility = 'visible';
+				});
 			} else {
 				// 对话模式，强制隐藏TTS控制（使用 !important 确保覆盖CSS）
 				ttsControls.style.setProperty('display', 'none', 'important');
@@ -353,6 +365,21 @@ class EnglishCoach {
 			if (resultSection) {
 				resultSection.style.display = 'block';
 			}
+		}
+		
+		// 如果已经有选中的文本，且模式支持TTS，则启用播放按钮
+		if (this.currentScenario && (this.mode === 'read' || this.mode === 'shadow')) {
+			const ttsPlayBtn = document.getElementById('ttsPlayBtn');
+			if (ttsPlayBtn) ttsPlayBtn.disabled = false;
+			
+			const ttsStopBtn = document.getElementById('ttsStopBtn');
+			if (ttsStopBtn) ttsStopBtn.disabled = false;
+			
+			const edgeBtn = document.getElementById('edgePlayBtn');
+			if (edgeBtn) edgeBtn.disabled = false;
+			
+			const piperBtn = document.getElementById('piperPlayBtn');
+			if (piperBtn) piperBtn.disabled = false;
 		}
 		
 		// 对话模式下，如果聊天记录为空，添加欢迎消息

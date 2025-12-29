@@ -8,15 +8,45 @@ class EnglishCoach {
         this.studentLevel = 'beginner';
 		this.mode = 'read'; // read | shadow | dialog
 		this.currentBlob = null; // 最近一次录音的音频用于回放
+        this.recordingTimeout = null; // 录音超时定时器
+        this.maxRecordingDuration = 30000; // 最大录音时长30秒
+        this.audioStream = null; // 音频流引用，用于清理
+        this.ttsCache = new Map(); // TTS结果缓存
+        this.scenariosCache = null; // 场景列表缓存
+        this.cacheExpiry = 24 * 60 * 60 * 1000; // 缓存过期时间24小时
         
         this.initializeEventListeners();
         this.loadScenarios();
+        this.loadChatHistory(); // 加载聊天历史
         // 初始化UI状态
         this.onModeChanged();
-        // 确保TTS控制区域在初始化时可见（如果模式支持）
+        // 稍后初始化TTS控件和侧边卡片（等DOM渲染完成）
         setTimeout(() => {
             this.ensureTTSControlsVisible();
-        }, 100);
+            this.updateDailyProgress();
+            this.updatePronunciationTips();
+            this.updateVocabList();
+            // 强制设置三个卡片固定在右侧
+            this.fixSideCardsPosition();
+        }, 150);
+        
+        // 监听窗口大小变化，确保卡片位置正确
+        window.addEventListener('resize', () => {
+            this.fixSideCardsPosition();
+        });
+        
+        // 页面卸载前保存聊天历史
+        window.addEventListener('beforeunload', () => {
+            this.saveChatHistory();
+        });
+        
+        // 页面可见性变化时处理录音
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && this.isRecording) {
+                this.stopRecording();
+                this.showError('页面切换到后台，录音已停止');
+            }
+        });
     }
     
     ensureTTSControlsVisible() {
@@ -98,6 +128,16 @@ class EnglishCoach {
         document.getElementById('recordBtn').addEventListener('click', () => {
             this.toggleRecording();
         });
+
+        // 清空练习历史按钮
+        const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+        if (clearHistoryBtn) {
+            clearHistoryBtn.addEventListener('click', () => {
+                if (confirm('确定要清空本机的练习记录吗？此操作无法恢复。')) {
+                    this.clearPracticeHistory();
+                }
+            });
+        }
 		
 		// TTS 按钮
 		document.getElementById('ttsPlayBtn').addEventListener('click', () => this.playTTS());
@@ -155,18 +195,67 @@ class EnglishCoach {
 		
 		// 清理旧结果
 		this.hideResults();
+
+        // 更新侧边卡片
+        this.updatePronunciationTips();
+        this.updateVocabList();
 	}
     
     async loadScenarios() {
         try {
-            const response = await fetch('/api/scenarios');
-            const scenarios = await response.json();
-            this.displayScenarios(scenarios);
+            // 尝试从缓存加载
+            const cached = this.getCachedData('scenarios');
+            if (cached) {
+                this.displayScenarios(cached);
+                // 后台更新缓存
+                this.fetchAndCacheScenarios();
+                return;
+            }
+            
+            await this.fetchAndCacheScenarios();
         } catch (error) {
             console.error('加载情景失败:', error);
+            this.logError('loadScenarios', error);
             this.showError('无法加载练习情景，请刷新页面重试');
         }
     }
+    
+    async fetchAndCacheScenarios() {
+        const response = await fetch('/api/scenarios');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const scenarios = await response.json();
+        this.setCachedData('scenarios', scenarios);
+        this.displayScenarios(scenarios);
+    }
+    
+    // 缓存工具方法
+    getCachedData(key) {
+        try {
+            const item = localStorage.getItem(`cache_${key}`);
+            if (!item) return null;
+            const { data, timestamp } = JSON.parse(item);
+            if (Date.now() - timestamp > this.cacheExpiry) {
+                localStorage.removeItem(`cache_${key}`);
+                return null;
+            }
+            return data;
+        } catch (e) {
+            console.warn('读取缓存失败:', e);
+            return null;
+        }
+    }
+    
+    setCachedData(key, data) {
+        try {
+            localStorage.setItem(`cache_${key}`, JSON.stringify({
+                data,
+                timestamp: Date.now()
+            }));
+        } catch (e) {
+            console.warn('保存缓存失败:', e);
+        }
+    }
+
     
     displayScenarios(scenarios) {
         const grid = document.getElementById('scenarioGrid');
@@ -200,16 +289,16 @@ class EnglishCoach {
         // 添加active类到选中的卡片
         const selectedCard = document.querySelector(`[onclick="app.selectScenario(${scenarioId})"]`);
         if (selectedCard) {
-            selectedCard.classList.add('active');
-            
-            // 更新显示的文本
-            const text = selectedCard.dataset.text;
+        selectedCard.classList.add('active');
+        
+        // 更新显示的文本
+        const text = selectedCard.dataset.text;
             const textDisplay = document.getElementById('textDisplay');
             if (textDisplay) {
                 textDisplay.textContent = text;
             }
-            this.currentScenario = text;
-            
+        this.currentScenario = text;
+        
             // 确保TTS控制区域可见
             const ttsControls = document.getElementById('ttsControls');
             if (ttsControls) {
@@ -229,15 +318,19 @@ class EnglishCoach {
 			const ttsStopBtn = document.getElementById('ttsStopBtn');
 			if (ttsStopBtn) ttsStopBtn.disabled = false;
 			
-			const edgeBtn = document.getElementById('edgePlayBtn');
-			if (edgeBtn) edgeBtn.disabled = false;
+		const edgeBtn = document.getElementById('edgePlayBtn');
+		if (edgeBtn) edgeBtn.disabled = false;
 			
-			const piperBtn = document.getElementById('piperPlayBtn');
-			if (piperBtn) piperBtn.disabled = false;
+		const piperBtn = document.getElementById('piperPlayBtn');
+		if (piperBtn) piperBtn.disabled = false;
         }
         
         // 隐藏之前的结果
         this.hideResults();
+
+        // 更新侧边卡片
+        this.updatePronunciationTips();
+        this.updateVocabList();
     }
     
 	onModeChanged() {
@@ -488,30 +581,70 @@ class EnglishCoach {
             return;
         }
         
+        // 防止重复录音
+        if (this.isRecording) {
+            this.showError('正在录音中，请先停止当前录音');
+            return;
+        }
+        
         try {
+            // 清理之前的流
+            this.cleanupAudioStream();
+            
             const stream = await navigator.mediaDevices.getUserMedia({ 
                 audio: {
                     channelCount: 1,
                     sampleRate: 16000,
-                    sampleSize: 16
+                    sampleSize: 16,
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: true
                 } 
             });
             
+            this.audioStream = stream; // 保存引用
+            
+            // 检测支持的MIME类型
+            let mimeType = 'audio/webm;codecs=opus';
+            if (!MediaRecorder.isTypeSupported(mimeType)) {
+                mimeType = 'audio/webm';
+                if (!MediaRecorder.isTypeSupported(mimeType)) {
+                    mimeType = 'audio/mp4';
+                }
+            }
+            
             this.mediaRecorder = new MediaRecorder(stream, { 
-                mimeType: 'audio/webm;codecs=opus' 
+                mimeType: mimeType,
+                audioBitsPerSecond: 128000
             });
             this.audioChunks = [];
             
+            // 错误处理
+            this.mediaRecorder.onerror = (event) => {
+                console.error('MediaRecorder错误:', event);
+                this.logError('MediaRecorder', event);
+                this.stopRecording();
+                this.showError('录音过程中发生错误，请重试');
+            };
+            
             this.mediaRecorder.ondataavailable = (event) => {
-                if (event.data.size > 0) {
+                if (event.data && event.data.size > 0) {
                     this.audioChunks.push(event.data);
                 }
             };
             
             this.mediaRecorder.onstop = () => {
 				this.processRecording();
-                stream.getTracks().forEach(track => track.stop());
+                this.cleanupAudioStream();
             };
+            
+            // 设置最大录音时长
+            this.recordingTimeout = setTimeout(() => {
+                if (this.isRecording) {
+                    this.stopRecording();
+                    this.showError('录音时长已达上限（30秒），已自动停止');
+                }
+            }, this.maxRecordingDuration);
             
             this.mediaRecorder.start(100); // 每100ms收集一次数据
             this.isRecording = true;
@@ -520,14 +653,49 @@ class EnglishCoach {
             
         } catch (error) {
             console.error('录音失败:', error);
-            this.showError('无法访问麦克风，请检查权限设置');
+            this.logError('startRecording', error);
+            let errorMsg = '无法访问麦克风';
+            if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+                errorMsg = '麦克风权限被拒绝，请在浏览器设置中允许麦克风访问';
+            } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+                errorMsg = '未检测到麦克风设备，请检查设备连接';
+            } else if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
+                errorMsg = '麦克风被其他应用占用，请关闭其他应用后重试';
+            }
+            this.showError(errorMsg);
+            this.cleanupAudioStream();
+        }
+    }
+    
+    cleanupAudioStream() {
+        if (this.audioStream) {
+            this.audioStream.getTracks().forEach(track => {
+                track.stop();
+                track.enabled = false;
+            });
+            this.audioStream = null;
+        }
+        if (this.recordingTimeout) {
+            clearTimeout(this.recordingTimeout);
+            this.recordingTimeout = null;
         }
     }
     
     stopRecording() {
         if (this.mediaRecorder && this.isRecording) {
+            try {
+                if (this.mediaRecorder.state === 'recording') {
             this.mediaRecorder.stop();
+                }
+            } catch (e) {
+                console.error('停止录音失败:', e);
+                this.logError('stopRecording', e);
+            }
             this.isRecording = false;
+            if (this.recordingTimeout) {
+                clearTimeout(this.recordingTimeout);
+                this.recordingTimeout = null;
+            }
             this.updateUIForRecording(false);
         }
     }
@@ -615,12 +783,12 @@ class EnglishCoach {
                 }
             }
             this.showError(errorMessage);
-		} finally {
+        } finally {
             this.showLoading(false);
             const statusEl = document.getElementById('status');
             if (statusEl) {
                 statusEl.textContent = '准备就绪';
-            }
+        }
         }
     }
     
@@ -635,6 +803,8 @@ class EnglishCoach {
 		
 		const messageDiv = document.createElement('div');
 		messageDiv.className = `chat-message ${sender}`;
+		messageDiv.setAttribute('role', 'log');
+		messageDiv.setAttribute('aria-label', `${sender === 'user' ? '用户' : '系统'}消息`);
 		
 		const timeStr = timestamp.toLocaleTimeString('zh-CN', { 
 			hour: '2-digit', 
@@ -644,10 +814,10 @@ class EnglishCoach {
 		const avatarText = sender === 'user' ? '我' : 'AI';
 		
 		messageDiv.innerHTML = `
-			<div class="chat-avatar">${avatarText}</div>
+			<div class="chat-avatar" aria-hidden="true">${avatarText}</div>
 			<div class="chat-bubble-wrapper">
-				<div class="chat-bubble">${this.escapeHtml(text)}</div>
-				<div class="chat-message-time">${timeStr}</div>
+				<div class="chat-bubble" role="text">${this.escapeHtml(text)}</div>
+				<div class="chat-message-time" aria-label="消息时间">${timeStr}</div>
 			</div>
 		`;
 		
@@ -655,6 +825,81 @@ class EnglishCoach {
 		
 		// 滚动到底部
 		chatMessages.scrollTop = chatMessages.scrollHeight;
+		
+		// 保存到历史记录
+		this.saveChatMessage(sender, text, timestamp);
+	}
+	
+	// 保存单条聊天消息
+	saveChatMessage(sender, text, timestamp) {
+		try {
+			const history = this.getChatHistory();
+			history.push({
+				sender,
+				text,
+				timestamp: timestamp.getTime()
+			});
+			// 限制历史记录数量（最多保存100条）
+			if (history.length > 100) {
+				history.shift();
+			}
+			localStorage.setItem('chatHistory', JSON.stringify(history));
+		} catch (e) {
+			console.warn('保存聊天消息失败:', e);
+		}
+	}
+	
+	// 加载聊天历史
+	loadChatHistory() {
+		try {
+			const history = this.getChatHistory();
+			if (history.length === 0) return;
+			
+			// 只在对话模式下恢复历史
+			if (this.mode === 'dialog') {
+				const chatMessages = document.getElementById('chatMessages');
+				if (chatMessages) {
+					chatMessages.innerHTML = ''; // 清空欢迎消息
+					history.forEach(msg => {
+						this.addChatMessage(
+							msg.sender,
+							msg.text,
+							new Date(msg.timestamp)
+						);
+					});
+				}
+			}
+		} catch (e) {
+			console.warn('加载聊天历史失败:', e);
+		}
+	}
+	
+	// 获取聊天历史
+	getChatHistory() {
+		try {
+			const stored = localStorage.getItem('chatHistory');
+			return stored ? JSON.parse(stored) : [];
+		} catch (e) {
+			return [];
+		}
+	}
+	
+	// 保存聊天历史（在模式切换或页面卸载时）
+	saveChatHistory() {
+		// 已在addChatMessage中实时保存，这里可以用于批量保存
+	}
+	
+	// 清空聊天历史
+	clearChatHistory() {
+		try {
+			localStorage.removeItem('chatHistory');
+			const chatMessages = document.getElementById('chatMessages');
+			if (chatMessages) {
+				chatMessages.innerHTML = '';
+			}
+		} catch (e) {
+			console.warn('清空聊天历史失败:', e);
+		}
 	}
 	
 	// HTML转义工具函数
@@ -662,14 +907,14 @@ class EnglishCoach {
 		const div = document.createElement('div');
 		div.textContent = text;
 		return div.innerHTML;
-	}
+    }
     
 	async processDialog(audioBlob) {
 		try {
-			const formData = new FormData();
-			formData.append('audio', audioBlob, 'utterance.webm');
-			formData.append('level', this.studentLevel);
-			// 可选：话题引导 formData.append('topic', 'school');
+		const formData = new FormData();
+		formData.append('audio', audioBlob, 'utterance.webm');
+		formData.append('level', this.studentLevel);
+		// 可选：话题引导 formData.append('topic', 'school');
 			
 			// 创建带超时的 fetch 请求（180秒超时）
 			const controller = new AbortController();
@@ -695,8 +940,8 @@ class EnglishCoach {
 				throw new Error(errorMsg);
 			}
 			
-			const result = await response.json();
-			if (!result.success) {
+		const result = await response.json();
+		if (!result.success) {
 				throw new Error(result.error || '对话失败');
 			}
 			
@@ -706,19 +951,19 @@ class EnglishCoach {
 			// 添加用户消息到聊天界面
 			this.addChatMessage('user', userText);
 			
-			// 显示用户字幕（回放）
+		// 显示用户字幕（回放）
 			const chatCaption = document.getElementById('chatCaption');
 			if (chatCaption && result.user_segments && result.user_segments.length > 0) {
 				this.playbackWithCaptions(audioBlob, result.user_segments, chatCaption);
 			} else {
-				this.playbackWithCaptions(audioBlob, result.user_segments || []);
+		this.playbackWithCaptions(audioBlob, result.user_segments || []);
 			}
 			
 			// 添加系统回复到聊天界面
 			if (result.system_reply) {
 				this.addChatMessage('system', result.system_reply);
 				
-				// 系统回复TTS + 字幕
+		// 系统回复TTS + 字幕
 				if (chatCaption) {
 					this.speakTextNaturally(result.system_reply, chatCaption);
 				}
@@ -769,6 +1014,22 @@ class EnglishCoach {
         document.getElementById('charMatch').textContent = result.char_match_rate + '%';
         document.getElementById('confidence').textContent = result.confidence + '%';
         document.getElementById('duration').textContent = result.audio_duration.toFixed(1) + 's';
+
+        // 记录练习历史（仅在非对话模式下）
+        if (this.mode !== 'dialog') {
+            this.savePracticeHistory({
+                timestamp: Date.now(),
+                score: result.overall_score,
+                mode: this.mode,
+                // 尝试从当前文本截取前30个字符作为标题
+                title: (this.currentScenario || '').slice(0, 30) || (this.mode === 'read' ? '示例朗读' : '跟读矫正'),
+                duration: result.audio_duration || 0
+            });
+            this.renderPracticeHistory();
+        }
+
+        // 生成下一步练习建议
+        this.updateNextSuggestion(result.overall_score, this.mode);
         
         // 更新反馈
         const feedbackList = document.getElementById('feedbackList');
@@ -786,12 +1047,242 @@ class EnglishCoach {
         
         // 显示结果区域
         document.getElementById('resultSection').style.display = 'block';
+
+        // 首次加载时渲染历史记录
+        this.renderPracticeHistory();
         
         // 滚动到结果区域
         document.getElementById('resultSection').scrollIntoView({ 
             behavior: 'smooth',
             block: 'start'
         });
+    }
+
+    // 保存练习记录到本地（localStorage）
+    savePracticeHistory(entry) {
+        try {
+            const history = this.getPracticeHistory();
+            history.push(entry);
+            // 只保留最近30条
+            if (history.length > 30) {
+                history.splice(0, history.length - 30);
+            }
+            localStorage.setItem('practiceHistory', JSON.stringify(history));
+        } catch (e) {
+            console.warn('保存练习记录失败:', e);
+        }
+    }
+
+    // 读取练习历史
+    getPracticeHistory() {
+        try {
+            const stored = localStorage.getItem('practiceHistory');
+            return stored ? JSON.parse(stored) : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    // 渲染练习历史列表
+    renderPracticeHistory() {
+        const listEl = document.getElementById('historyList');
+        if (!listEl) return;
+
+        const history = this.getPracticeHistory().slice().reverse(); // 最近的排前面
+
+        if (history.length === 0) {
+            listEl.innerHTML = '<div class="history-item"><div class="history-item-main"><span class="history-item-title">暂无练习记录</span><span class="history-item-time">完成一次评估后，将自动出现在这里</span></div></div>';
+            return;
+        }
+
+        listEl.innerHTML = history.map(item => {
+            const date = new Date(item.timestamp);
+            const timeStr = date.toLocaleString('zh-CN', {
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+            let scoreClass = 'medium';
+            if (item.score < 60) scoreClass = 'low';
+            else if (item.score >= 85) scoreClass = 'high';
+
+            const modeText = item.mode === 'read' ? '示例朗读' : (item.mode === 'shadow' ? '跟读矫正' : '对话练习');
+
+            return `
+                <div class="history-item">
+                    <div class="history-item-main">
+                        <span class="history-item-title">${this.escapeHtml(item.title || modeText)}</span>
+                        <span class="history-item-time">${timeStr}</span>
+                    </div>
+                    <div class="history-item-score ${scoreClass}">${item.score}</div>
+                    <div class="history-item-mode">
+                        <div>${modeText}</div>
+                        <div>${(item.duration || 0).toFixed(1)}s</div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    // 清空练习历史
+    clearPracticeHistory() {
+        try {
+            localStorage.removeItem('practiceHistory');
+            this.renderPracticeHistory();
+            this.updateDailyProgress();
+        } catch (e) {
+            console.warn('清空练习记录失败:', e);
+        }
+    }
+
+    // 根据分数和模式生成下一步练习建议
+    updateNextSuggestion(score, mode) {
+        const suggestionEl = document.getElementById('nextSuggestion');
+        if (!suggestionEl) return;
+
+        let title = '下一步练习建议';
+        let text = '';
+
+        const modeText = mode === 'read' ? '示例朗读' : (mode === 'shadow' ? '跟读矫正' : '对话练习');
+
+        if (score < 60) {
+            text = `当前综合评分为 ${score} 分，建议先多做几次「${modeText}」练习，放慢朗读速度，确保每个单词发音清晰。
+如果跟读矫正模式压力较大，可以先在示例朗读模式下多听几遍，再进行录音。`;
+        } else if (score < 85) {
+            text = `当前综合评分为 ${score} 分，已经具备不错的基础。建议继续在「跟读矫正」模式下练习同一段文本 2~3 次，
+留意系统给出的具体反馈（如连读、弱读等），然后尝试更换一个稍微更难的情景进行挑战。`;
+        } else {
+            text = `当前综合评分为 ${score} 分，表现非常出色！可以尝试：
+1）切换到更高级别的情景进行朗读或跟读；
+2）进入「对话练习」模式，与 AI 进行多轮口语交流，巩固表达能力。`;
+        }
+
+        suggestionEl.innerHTML = `
+            <div>
+                <div class="next-suggestion-title">${title}</div>
+                <div class="next-suggestion-text">${this.escapeHtml(text)}</div>
+            </div>
+        `;
+    }
+
+    // ------- 今日练习进度（基于 practiceHistory） -------
+    updateDailyProgress() {
+        const fill = document.getElementById('dailyProgressFill');
+        const textEl = document.getElementById('dailyProgressText');
+        if (!fill || !textEl) return;
+        
+        // 更新后重新计算位置，避免遮挡
+        setTimeout(() => this.fixSideCardsPosition(), 100);
+
+        const history = this.getPracticeHistory();
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const todayStart = today.getTime();
+        const tomorrowStart = todayStart + 24 * 60 * 60 * 1000;
+
+        const todayRecords = history.filter(item => {
+            const t = item.timestamp || 0;
+            return t >= todayStart && t < tomorrowStart && item.mode !== 'dialog';
+        });
+
+        const target = 5; // 目标：每天5次评估
+        const count = todayRecords.length;
+        const progress = Math.max(0, Math.min(100, (count / target) * 100));
+        fill.style.width = `${progress}%`;
+
+        if (count === 0) {
+            textEl.textContent = '今天还没有完成任何评估练习，先完成一次吧！';
+        } else if (count < target) {
+            textEl.textContent = `今天已完成 ${count} 次评估练习，目标是 ${target} 次，加油！`;
+        } else {
+            textEl.textContent = `太棒了！今天已完成 ${count} 次评估练习，已经超额完成目标！`;
+        }
+    }
+
+    // ------- 发音小贴士：根据当前文本中的特征给提示 -------
+    updatePronunciationTips() {
+        const tipsList = document.getElementById('tipsList');
+        if (!tipsList) return;
+
+        const text = (this.currentScenario || '').toLowerCase();
+        
+        // 更新后重新计算位置，避免遮挡
+        setTimeout(() => this.fixSideCardsPosition(), 100);
+        if (!text.trim()) {
+            tipsList.innerHTML = '<li>选择一个情景或输入文本后，这里会给出针对性的发音小建议。</li>';
+            return;
+        }
+
+        const tips = [];
+
+        if (/[a-z]r[a-z]/.test(text)) {
+            tips.push('遇到包含 r 的单词（如 car, teacher）时，舌尖稍微卷起，避免发成汉语的「儿」。');
+        }
+        if (/\bth/.test(text) || /th\b/.test(text)) {
+            tips.push('th 发音时，舌尖轻轻顶住上排牙齿再送气，例如 think / this，注意不要发成 s 或 z。');
+        }
+        if (/\b[l][a-z]*\b/.test(text) && /\b[r][a-z]*\b/.test(text)) {
+            tips.push('包含 l 和 r 的句子时，可以对比练习：l 舌尖抵上齿龈，r 稍微卷舌，避免混淆。');
+        }
+        if (/\b(can|could|would|should|have|has|had)\b/.test(text)) {
+            tips.push('句子中功能词（can, have, would 等）常常弱读，不要每个词都同样用力，可以让语流更自然。');
+        }
+        if (/[a-z]['’][a-z]/.test(text)) {
+            tips.push('缩写形式（I\'m, don\'t, it\'s）要整体连读，注意不要逐个拼读字母。');
+        }
+
+        if (tips.length === 0) {
+            tips.push('朗读句子时，尝试在关键信息（名词、动词、形容词）上稍微加重，句子会更有节奏感。');
+            tips.push('一句话不要平均用力，从头到尾读成「一条直线」，可以在逗号和句号处做自然停顿。');
+        }
+
+        tipsList.innerHTML = tips.map(t => `<li>${this.escapeHtml(t)}</li>`).join('');
+    }
+
+    // ------- 当前文本重点词/生词列表（简单规则） -------
+    updateVocabList() {
+        const vocabList = document.getElementById('vocabList');
+        if (!vocabList) return;
+
+        const text = (this.currentScenario || '').toLowerCase();
+        
+        // 更新后重新计算位置，避免遮挡
+        setTimeout(() => this.fixSideCardsPosition(), 100);
+        if (!text.trim()) {
+            vocabList.innerHTML = '<li>选择情景或输入文本后，这里会自动提取一些较长或较少见的单词，便于你重点记忆。</li>';
+            return;
+        }
+
+        // 只保留字母和空格
+        const cleaned = text.replace(/[^a-zA-Z\s']/g, ' ');
+        const words = cleaned.split(/\s+/).filter(w => w.length >= 5);
+
+        if (words.length === 0) {
+            vocabList.innerHTML = '<li>当前文本中没有明显的长单词，可以专注于整体语调和连读。</li>';
+            return;
+        }
+
+        // 统计词频
+        const freq = {};
+        words.forEach(w => {
+            const key = w.replace(/^'+|'+$/g, '');
+            if (!key) return;
+            freq[key] = (freq[key] || 0) + 1;
+        });
+
+        // 排序：先按长度，再按出现次数（少的优先）
+        const uniqueWords = Object.keys(freq)
+            .sort((a, b) => {
+                if (b.length !== a.length) return b.length - a.length;
+                return freq[a] - freq[b];
+            })
+            .slice(0, 6); // 取前6个
+
+        vocabList.innerHTML = uniqueWords.map(word => {
+            const count = freq[word];
+            return `<li><strong>${this.escapeHtml(word)}</strong>（出现 ${count} 次）— 建议查阅词典，注意发音与用法。</li>`;
+        }).join('');
     }
     
     hideResults() {
@@ -804,9 +1295,14 @@ class EnglishCoach {
     }
     
     showError(message) {
+        // 记录错误日志
+        this.logError('showError', new Error(message));
+        
         // 使用更优雅的错误提示
         const errorDiv = document.createElement('div');
         errorDiv.className = 'error-toast';
+        errorDiv.setAttribute('role', 'alert');
+        errorDiv.setAttribute('aria-live', 'assertive');
         errorDiv.textContent = message;
         errorDiv.style.cssText = `
             position: fixed;
@@ -832,6 +1328,52 @@ class EnglishCoach {
                 }
             }, 300);
         }, 3000);
+    }
+    
+    // 错误日志记录
+    logError(context, error) {
+        const errorLog = {
+            context,
+            message: error.message || String(error),
+            stack: error.stack,
+            timestamp: new Date().toISOString(),
+            userAgent: navigator.userAgent,
+            url: window.location.href
+        };
+        
+        // 控制台输出
+        console.error(`[${context}]`, error);
+        
+        // 保存到localStorage（最多保存50条）
+        try {
+            const logs = this.getErrorLogs();
+            logs.push(errorLog);
+            if (logs.length > 50) {
+                logs.shift();
+            }
+            localStorage.setItem('errorLogs', JSON.stringify(logs));
+        } catch (e) {
+            console.warn('保存错误日志失败:', e);
+        }
+    }
+    
+    // 获取错误日志
+    getErrorLogs() {
+        try {
+            const stored = localStorage.getItem('errorLogs');
+            return stored ? JSON.parse(stored) : [];
+        } catch (e) {
+            return [];
+        }
+    }
+    
+    // 清空错误日志
+    clearErrorLogs() {
+        try {
+            localStorage.removeItem('errorLogs');
+        } catch (e) {
+            console.warn('清空错误日志失败:', e);
+        }
     }
 	
 	// ---------- TTS 与字幕 ----------
@@ -1029,15 +1571,15 @@ class EnglishCoach {
 			try {
 				if (e.name === 'AbortError') {
 					this.showError('在线语音请求超时，已自动切换为本地朗读');
-					this.speakTextNaturally(this.currentScenario, document.getElementById('ttsCaption'));
+				this.speakTextNaturally(this.currentScenario, document.getElementById('ttsCaption'));
 				} else if (e.message && (e.message.includes('Failed to fetch') || e.message.includes('NetworkError'))) {
 					this.showError('网络连接失败，已自动切换为本地朗读');
 					this.speakTextNaturally(this.currentScenario, document.getElementById('ttsCaption'));
 				} else {
 					this.speakTextNaturally(this.currentScenario, document.getElementById('ttsCaption'));
-					setTimeout(() => {
-						this.showError('在线语音失败，已自动切换为本地朗读');
-					}, 0);
+				setTimeout(() => {
+					this.showError('在线语音失败，已自动切换为本地朗读');
+				}, 0);
 				}
 			} catch {
 				let errorMsg = '在线语音失败';
@@ -1051,6 +1593,61 @@ class EnglishCoach {
 				this.showError(errorMsg);
 			}
 		}
+	}
+	
+	// 强制设置侧边卡片固定在右侧，并防止遮挡
+	fixSideCardsPosition() {
+		const cards = ['tipsCard', 'dailyProgressCard', 'vocabCard'];
+		const basePositions = [150, 330, 510];
+		const minSpacing = 180; // 卡片之间的最小间距
+		
+		cards.forEach((cardId, index) => {
+			const card = document.getElementById(cardId);
+			if (card) {
+				// 强制设置样式，确保固定在右侧
+				card.style.position = 'fixed';
+				card.style.right = '40px';
+				card.style.width = '320px';
+				card.style.zIndex = '9999';
+				card.style.left = 'auto';
+				card.style.margin = '0';
+				card.style.transform = 'none';
+				// 确保不在任何容器内影响定位
+				card.style.float = 'none';
+				card.style.clear = 'both';
+				
+				// 计算动态位置，确保卡片之间有足够间距
+				let topPosition = basePositions[index];
+				if (index > 0) {
+					// 获取上一个卡片的高度
+					const prevCard = document.getElementById(cards[index - 1]);
+					if (prevCard) {
+						const prevRect = prevCard.getBoundingClientRect();
+						const prevBottom = prevRect.bottom;
+						// 确保当前卡片在上一个卡片下方至少 minSpacing 像素
+						topPosition = Math.max(basePositions[index], prevBottom + 20);
+					}
+				}
+				
+				card.style.top = `${topPosition}px`;
+				
+				// 限制卡片最大高度，避免遮挡过多内容
+				card.style.maxHeight = '160px';
+				card.style.overflowY = 'auto';
+				
+				// 调试：检查计算样式
+				const computedStyle = window.getComputedStyle(card);
+				if (computedStyle.position !== 'fixed' || computedStyle.right !== '40px') {
+					console.warn(`警告: ${cardId} 的定位可能被覆盖`, {
+						position: computedStyle.position,
+						right: computedStyle.right,
+						left: computedStyle.left
+					});
+				}
+			} else {
+				console.warn(`未找到元素: ${cardId}`);
+			}
+		});
 	}
 }
 

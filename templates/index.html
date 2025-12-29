@@ -14,11 +14,12 @@
         </div>
         
         <div class="content">
+            <div class="main-column">
             <!-- 模式选择 -->
             <div class="mode-tabs">
-                <button class="mode-tab active" data-mode="read">🎧 示例朗读</button>
-                <button class="mode-tab" data-mode="shadow">🗣️ 跟读矫正</button>
-                <button class="mode-tab" data-mode="dialog">💬 对话练习</button>
+                    <button class="mode-tab active" data-mode="read">🎧 示例朗读</button>
+                    <button class="mode-tab" data-mode="shadow">🗣️ 跟读矫正</button>
+                    <button class="mode-tab" data-mode="dialog">💬 对话练习</button>
             </div>
             
             <!-- 情景选择 -->
@@ -45,27 +46,27 @@
                 <div class="text-display" id="textDisplay">
                     请选择一个情景开始练习
                 </div>
-                
-                <!-- 对话模式提示 -->
-                <div class="dialog-hint hidden" id="dialogHint" style="text-align: center; color: var(--text-light); margin-bottom: 16px; font-size: 0.95rem;">
-                    对话模式下，直接点击"开始录音"即可开始对话练习
+                    
+                    <!-- 对话模式提示 -->
+                    <div class="dialog-hint hidden" id="dialogHint" style="text-align: center; color: var(--text-light); margin-bottom: 16px; font-size: 0.95rem;">
+                        对话模式下，直接点击"开始录音"即可开始对话练习
                 </div>
                 
                 <!-- 示例朗读控制 -->
                 <div class="tts-controls" id="ttsControls">
                     <div class="tts-row">
-                        <button class="record-btn" id="ttsPlayBtn" disabled>播放示例</button>
-                        <button class="record-btn" id="ttsStopBtn" disabled>停止</button>
-                        <button class="record-btn" id="edgePlayBtn" disabled>在线朗读</button>
-                        <button class="record-btn" id="piperPlayBtn" disabled>离线朗读</button>
+                            <button class="record-btn" id="ttsPlayBtn" disabled>播放示例</button>
+                            <button class="record-btn" id="ttsStopBtn" disabled>停止</button>
+                            <button class="record-btn" id="edgePlayBtn" disabled>在线朗读</button>
+                            <button class="record-btn" id="piperPlayBtn" disabled>离线朗读</button>
                     </div>
                     <div class="tts-row">
                         <label>声音:</label>
                         <select id="voiceSelect" title="选择可用的英文语音"></select>
                         <label>在线语音:</label>
                         <select id="edgeVoiceSelect" title="选择在线高品质英文语音"></select>
-                    </div>
-                    <div class="tts-row">
+                        </div>
+                        <div class="tts-row">
                         <label>语速:</label>
                         <input type="range" id="rateRange" min="0.7" max="1.3" step="0.05" value="0.95">
                         <label>音高:</label>
@@ -87,7 +88,7 @@
                 </div>
                 
                 <button class="record-btn" id="recordBtn" disabled>
-                    开始录音
+                        开始录音
                 </button>
                 
                 <div class="status" id="status">
@@ -104,7 +105,7 @@
                 <div class="caption" id="asrCaption"></div>
             </div>
             
-            <!-- 评估结果显示（仅在非对话模式下显示） -->
+                <!-- 评估结果显示（仅在非对话模式下显示） -->
             <div class="result-section" id="resultSection">
                 <div class="score-display">
                     <div class="score-circle" id="scoreCircle">
@@ -131,6 +132,11 @@
                         <div class="metric-label">录音时长</div>
                     </div>
                 </div>
+                    
+                    <!-- 智能练习建议 -->
+                    <div class="next-suggestion" id="nextSuggestion" aria-live="polite">
+                        <!-- 将由JS填充练习建议 -->
+                </div>
                 
                 <div class="feedback-list" id="feedbackList">
                     <!-- 反馈内容将通过JS动态生成 -->
@@ -138,19 +144,66 @@
                 
                 <div class="text-comparison hidden" id="textComparison">
                     <!-- 文本对比将通过JS动态生成 -->
+                    </div>
                 </div>
-            </div>
-            
-            <!-- 聊天界面（仅在对话模式下显示） -->
-            <div class="chat-container hidden" id="chatContainer">
-                <div class="chat-messages" id="chatMessages">
-                    <!-- 聊天消息将通过JS动态添加 -->
+                
+                <!-- 练习历史记录（本地） -->
+                <div class="history-section" id="historySection">
+                    <div class="history-header">
+                        <h3>📊 我的练习记录（仅保存在本机）</h3>
+                        <button class="history-clear-btn" id="clearHistoryBtn" type="button">
+                            清空记录
+                        </button>
+                    </div>
+                    <div class="history-list" id="historyList">
+                        <!-- 历史记录将通过JS动态生成 -->
+                    </div>
+                    <p class="history-tip">
+                        提示：练习记录只保存在当前浏览器，不会上传到任何服务器。
+                    </p>
                 </div>
-                <div class="chat-input-area">
-                    <div class="caption" id="chatCaption"></div>
+                
+                <!-- 聊天界面（仅在对话模式下显示） -->
+                <div class="chat-container hidden" id="chatContainer">
+                    <div class="chat-messages" id="chatMessages">
+                        <!-- 聊天消息将通过JS动态添加 -->
                 </div>
+                    <div class="chat-input-area">
+                        <div class="caption" id="chatCaption"></div>
             </div>
         </div>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- 侧边辅助卡片（固定在右侧背景上，不随页面滚动） -->
+    <!-- 移到 container 外部，确保 fixed 定位正确工作 -->
+    <!-- 发音小贴士 -->
+    <div class="side-card" id="tipsCard" style="position: fixed !important; right: 40px !important; top: 150px !important; width: 320px !important; z-index: 9999 !important; left: auto !important; margin: 0 !important; transform: none !important;">
+        <h3 class="side-card-title">🎧 发音小贴士</h3>
+        <ul class="side-card-list" id="tipsList">
+            <li>选择一个情景或输入文本后，这里会给出针对性的发音小建议。</li>
+        </ul>
+    </div>
+
+    <!-- 今日练习进度 -->
+    <div class="side-card" id="dailyProgressCard" style="position: fixed !important; right: 40px !important; top: 330px !important; width: 320px !important; z-index: 9999 !important; left: auto !important; margin: 0 !important; transform: none !important;">
+        <h3 class="side-card-title">📅 今日练习进度</h3>
+        <div class="daily-progress-bar">
+            <div class="daily-progress-fill" id="dailyProgressFill"></div>
+        </div>
+        <div class="daily-progress-text" id="dailyProgressText">
+            今天还没有完成任何评估练习，开始一次吧！
+        </div>
+    </div>
+    
+    <!-- 当前文本生词/重点词 -->
+    <div class="side-card" id="vocabCard" style="position: fixed !important; right: 40px !important; top: 510px !important; width: 320px !important; z-index: 9999 !important; left: auto !important; margin: 0 !important; transform: none !important;">
+        <h3 class="side-card-title">📝 重点单词/短语</h3>
+        <ul class="side-card-list" id="vocabList">
+            <li>选择情景或输入文本后，这里会自动提取一些较长或较少见的单词，便于你重点记忆。</li>
+        </ul>
     </div>
 
     <script src="{{ url_for('static', filename='js/script.js') }}"></script>
